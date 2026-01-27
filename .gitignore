@@ -1,0 +1,18 @@
+# Python cache and bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# HDF5 datasets and dataset directories
+/datasets/
+datasets/
+*.hdf5
+
+# Common editor and OS files
+.vscode/
+.DS_Store
+
+csv_actions/
+videos/
+checkpoints/
+

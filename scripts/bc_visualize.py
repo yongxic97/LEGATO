@@ -54,62 +54,87 @@ def obs_visualizer(demo_file, demo_name, result_queue):
 
 
 def act_visualizer(demo_file, demo_name, result_queue):
-    tag = demo_file.attrs["tag"]
-    actions = np.array(demo_file["actions"][()])
-    command_buffer = {
-        'pose_ee_vector': [np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1])],
-        'gripper': [0.0]
-    }
-    for idx in range(actions.shape[0]):
-        action = actions[idx]
-        new_command = unwrap_delta_action(action, command_buffer, mode='rpy')
-        for key in new_command.keys():
-            command_buffer[key].append(new_command[key])
-    trajectories = np.array(command_buffer['pose_ee_vector'])
-    grasping_states = np.array(command_buffer['gripper'])
+    try:
+        tag = demo_file.attrs.get("tag", "")
+        actions = np.array(demo_file["actions"][()])
+        command_buffer = {
+            'pose_ee_vector': [np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1])],
+            'gripper': [0.0]
+        }
+        for idx in range(actions.shape[0]):
+            action = actions[idx]
+            new_command = unwrap_delta_action(action, command_buffer, mode='rpy')
+            for key in new_command.keys():
+                command_buffer[key].append(new_command[key])
+        trajectories = np.array(command_buffer['pose_ee_vector'])
+        grasping_states = np.array(command_buffer['gripper'])
 
-    fig = plt.figure()
-    fig.set_size_inches(2, 2)
-    ax = fig.add_subplot(111, projection='3d')
+        fig = plt.figure()
+        fig.set_size_inches(2, 2)
+        ax = fig.add_subplot(111, projection='3d')
 
-    ra_img = []
+        ra_img = []
 
-    for num in range(trajectories.shape[0]):
-        x_data = trajectories[: num + 1, 0]
-        y_data = trajectories[: num + 1, 1]
-        z_data = trajectories[: num + 1, 2]
+        for num in range(trajectories.shape[0]):
+            x_data = trajectories[: num + 1, 0]
+            y_data = trajectories[: num + 1, 1]
+            z_data = trajectories[: num + 1, 2]
 
-        if num == 0:
-            subtitle_text = fig.text(0.5, 0.02, "Step: {}".format(num), ha='center', fontsize=12)
-            point, = ax.plot(x_data, y_data, z_data, color='green', marker='o')
-            ax.set_xlim(-0.3, 0.3)
-            ax.set_ylim(-0.3, 0.3)
-            ax.set_zlim(-0.3, 0.3)
-            ax.xaxis.set_tick_params(labelsize=4, pad=0)
-            ax.yaxis.set_tick_params(labelsize=4, pad=0)
-            ax.zaxis.set_tick_params(labelsize=4, pad=0)
-            # ax.set_title("Hand trajectory")
+            if num == 0:
+                subtitle_text = fig.text(0.5, 0.02, "Step: {}".format(num), ha='center', fontsize=12)
+                point, = ax.plot(x_data, y_data, z_data, color='green', marker='o')
+                ax.set_xlim(-0.3, 0.3)
+                ax.set_ylim(-0.3, 0.3)
+                ax.set_zlim(-0.3, 0.3)
+                ax.xaxis.set_tick_params(labelsize=4, pad=0)
+                ax.yaxis.set_tick_params(labelsize=4, pad=0)
+                ax.zaxis.set_tick_params(labelsize=4, pad=0)
 
-        subtitle_text.set_text("Step: {}".format(num))            
-            
-        if grasping_states[num] > 0.5:
-            ax.plot(x_data[-2:], y_data[-2:], z_data[-2:], color='red')
-        else:
-            ax.plot(x_data[-2:], y_data[-2:], z_data[-2:], color='blue')
-                        
-        point.set_data(x_data[-1], y_data[-1])
-        point.set_3d_properties(z_data[-1])        
+            subtitle_text.set_text("Step: {}".format(num))
 
-        img = get_img_from_fig(fig, dpi=120)
-        ra_img.append(img)
+            # draw recent segment
+            try:
+                seg_x = x_data[-2:]
+                seg_y = y_data[-2:]
+                seg_z = z_data[-2:]
+                if grasping_states[num] > 0.5:
+                    ax.plot(seg_x, seg_y, seg_z, color='red')
+                else:
+                    ax.plot(seg_x, seg_y, seg_z, color='blue')
+            except Exception:
+                # skip plotting short history
+                pass
 
-    for img in ra_img:
-        img = cv2.putText(img, tag, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1, cv2.LINE_AA)
+            # update point - ensure sequences are passed to set_data
+            try:
+                px = x_data[-1]
+                py = y_data[-1]
+                pz = z_data[-1]
+                point.set_data([px], [py])
+                point.set_3d_properties([pz])
+            except Exception:
+                # fallback: set with single-element sequences
+                try:
+                    point.set_data([float(px)], [float(py)])
+                    point.set_3d_properties([float(pz)])
+                except Exception:
+                    pass
 
-    result_queue.put((demo_name, ra_img))
+            img = get_img_from_fig(fig, dpi=120)
+            ra_img.append(img)
+
+        for img in ra_img:
+            img = cv2.putText(img, tag, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1, cv2.LINE_AA)
+
+        result_queue.put((demo_name, ra_img))
+    except Exception as e:
+        # If visualizer fails for this demo, log and return an empty list so main can continue
+        import traceback
+        traceback.print_exc()
+        result_queue.put((demo_name, []))
 
 
-def main(dataset_path,  visualizer_fcn, dimensions=None, out_path="./video.mp4", num_workers=48, **kwargs):
+def main(dataset_path,  visualizer_fcn, dimensions=None, out_path="./video.mp4", num_workers=8, **kwargs):
     demo_file_name = dataset_path
     demo_file = h5py.File(demo_file_name, "r")
 
@@ -182,6 +207,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", default="./video.mp4", type=str)
     parser.add_argument("--width", type=int, default=5)
     parser.add_argument("--height", type=int, default=5)
+    parser.add_argument("--num_workers", type=int, default=8)
     args = parser.parse_args()
 
     if args.width == 0 or args.height == 0:
@@ -194,4 +220,4 @@ if __name__ == "__main__":
     else:
         visualizer_fcn = act_visualizer
 
-    main(args.dataset, visualizer_fcn, dimensions, out_path=args.out)
+    main(args.dataset, visualizer_fcn, dimensions, out_path=args.out, num_workers=args.num_workers)

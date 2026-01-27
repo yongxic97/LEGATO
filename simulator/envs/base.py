@@ -191,6 +191,28 @@ class BaseEnv:
             if self._env_config.ROBOT_CONFIG[key]['root'] is None:
                 self.world.merge(self.robots[key])
                 self.world.merge_assets(self.robots[key])    
+        # Optionally strip camera elements from the assembled world XML to support headless/env-only
+        try:
+            if getattr(self._env_config, 'DISABLE_CAMERAS', False):
+                # Attempt to find the XML root for the Mujoco XML and remove camera tags under worldbody
+                root = None
+                if hasattr(self.world, 'root'):
+                    root = getattr(self.world, 'root')
+                elif hasattr(self.world, 'xml'):
+                    root = getattr(self.world, 'xml')
+                if root is not None:
+                    try:
+                        # xml.etree.ElementTree style
+                        worldbody = root.find('worldbody')
+                        if worldbody is not None:
+                            cams = [c for c in list(worldbody) if c.tag == 'camera']
+                            for c in cams:
+                                worldbody.remove(c)
+                    except Exception:
+                        # best-effort: ignore if structure differs
+                        pass
+        except Exception:
+            pass
 
     def _reset_robot(self, init_state=None):
         if init_state is not None:
